@@ -237,6 +237,7 @@ export const ROLE_MATRIX: Record<string, AccessClass> = {
   "POST /payments/stripe/checkout": "BUSINESS",
   "POST /payments/stripe/setup": "BUSINESS",
   "POST /properties": "BUSINESS",
+  "POST /properties/bulk": "BUSINESS",
   "POST /properties/{id}/notes": "BUSINESS",
   "POST /properties/{id}/pause": "BUSINESS",
   "POST /properties/{id}/resume": "BUSINESS",

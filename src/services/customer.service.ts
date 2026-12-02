@@ -52,7 +52,7 @@ type ResolvedRound = {
   serviceAreaId: string | null;
 };
 
-function assertRoundMatchesArea(
+export function assertRoundMatchesArea(
   round: { id: string; serviceAreaId: string | null },
   propertyAreaId: string | null | undefined
 ): void {
