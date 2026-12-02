@@ -8837,7 +8837,20 @@ const paths: OpenAPIV3.PathsObject = {
         "Same shared completion service as PATCH /visits/{id}/complete (D-2): `payment` { method: CASH | CHEQUE | BACS | GOCARDLESS | STRIPE | NONE, amount?, chequeNumber?, collectVia?, updateCustomerDefault? } is validated before anything is written, then visit + Payment + events are written in one transaction. " +
         "CHEQUE stores `chequeNumber` on Payment.reference (PENDING). Optional `note` (≤2000 chars) is saved on the visit. Queues GHL `visit.completed` and (unless opted out) the visit-completed customer message. Already-COMPLETED returns `payment: null`; SKIPPED/CANCELLED → 409.",
       requestBody: jsonBody({
-        allOf: [ref("VisitCompleteInput"), { type: "object", properties: { note: { type: "string", maxLength: 2000 } } }],
+        allOf: [
+          ref("VisitCompleteInput"),
+          {
+            type: "object",
+            properties: {
+              note: { type: "string", maxLength: 2000 },
+              sendInvoice: {
+                type: "boolean",
+                default: false,
+                description: "Also queue the invoice created by this completion to the customer (email, else SMS), with a card payment link when Stripe is connected. Ignored unless the chosen method is STRIPE. Best effort: a send problem never fails the completion, and a retry never sends twice.",
+              },
+            },
+          },
+        ],
       }, false),
       responses: {
         "200": jsonResponse("Visit status + created payment.", ref("VisitCompleteResult")),
