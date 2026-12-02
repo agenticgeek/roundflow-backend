@@ -468,6 +468,42 @@ describe("A5 sendInvoice", () => {
       expect(res.pdfAttached).toBeUndefined();
     });
 
+    describe.each(["SMS", "WHATSAPP"])("%s card link", (channel) => {
+      const url = "https://pay.test/x";
+      const cardSetup = (body: string) => {
+        const { svc, p } = setup(channel);
+        p.invoice.findUnique.mockResolvedValue({
+          ...invoice("DRAFT"),
+          customer: { name: "Jo Bloggs", paymentMethod: "CASH" },
+          visit: { paymentMethod: null, collectedVia: "STRIPE", payment: null },
+        });
+        p.messageTemplate.findFirst.mockResolvedValue({ id: "tpl", body, subject: null });
+        return svc;
+      };
+
+      it("adds the link to the text when the template has none (method = the technician's card choice)", async () => {
+        const svc = cardSetup("Invoice {{invoiceNumber}} for {{amount}}");
+        payInfo.mockResolvedValueOnce({ rows: [], cta: { label: "Pay online", url } });
+        await svc.sendInvoice("i1");
+        expect(payInfo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "STRIPE", bank: null }));
+        expect(deliver.mock.calls[0][1]).toBe(`Invoice INV-1 for £30.00\n\nPay online: ${url}`);
+      });
+
+      it("does not repeat a link the template already has", async () => {
+        const svc = cardSetup("Invoice {{invoiceNumber}}: {{paymentLink}}");
+        payInfo.mockResolvedValueOnce({ rows: [], cta: { label: "Pay online", url } });
+        await svc.sendInvoice("i1");
+        expect(deliver.mock.calls[0][1]).toBe(`Invoice INV-1: ${url}`);
+      });
+
+      it("still sends, without a link, when Stripe is not connected", async () => {
+        const svc = cardSetup("Invoice {{invoiceNumber}} for {{amount}}");
+        const res = await svc.sendInvoice("i1");
+        expect(deliver.mock.calls[0][1]).toBe("Invoice INV-1 for £30.00");
+        expect(res.status).toBe("SENT");
+      });
+    });
+
     it("the invoice stays DRAFT when the mailer refuses", async () => {
       const { svc, p } = setup("EMAIL");
       deliver.mockRejectedValue(Object.assign(new Error("paused"), { statusCode: 409, code: "CHANNEL_UNAVAILABLE" }));

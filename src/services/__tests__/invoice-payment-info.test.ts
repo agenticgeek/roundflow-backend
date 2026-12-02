@@ -43,7 +43,7 @@ describe("invoicePaymentInfo", () => {
     getInvoiceCheckoutLink.mockRejectedValue(new Error("stripe down"));
     const res = await invoicePaymentInfo(tp, { invoice, method: "STRIPE" as never, bank, settings: connected });
     expect(res).toEqual({ rows: bankRows });
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("INV-1 emailed without a payment link"), "stripe down");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("INV-1 sent without a payment link"), "stripe down");
   });
 
   it("an account id with no matching tenant gives no link", async () => {

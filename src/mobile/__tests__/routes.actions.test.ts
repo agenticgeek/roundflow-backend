@@ -196,6 +196,24 @@ describe("PATCH /mobile/visits/:id/complete", () => {
     });
   });
 
+  it("passes sendInvoice only when it is true", async () => {
+    const send = (sendInvoice?: boolean) =>
+      request(makeApp()).patch("/mobile/visits/v1/complete").send({ payment: { method: "STRIPE" }, sendInvoice });
+    await send(true);
+    await send(false);
+    await send();
+    expect(completeVisit.mock.calls[0][1]).toMatchObject({ sendInvoice: true });
+    expect(completeVisit.mock.calls[1][1]).not.toHaveProperty("sendInvoice");
+    expect(completeVisit.mock.calls[2][1]).not.toHaveProperty("sendInvoice");
+  });
+
+  it.each(["true", 1, null])("400 for a non-boolean sendInvoice (%j) before touching the visit", async (sendInvoice) => {
+    const res = await request(makeApp()).patch("/mobile/visits/v1/complete").send({ payment: { method: "STRIPE" }, sendInvoice });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain("sendInvoice");
+    expect(completeVisit).not.toHaveBeenCalled();
+  });
+
   it("drops a blank note and maps cashConfirmed to CASH", async () => {
     await request(makeApp()).patch("/mobile/visits/v1/complete").send({ cashConfirmed: true, note: "  " });
     expect(completeVisit.mock.calls[0][1]).toMatchObject({ payment: { method: "CASH" }, note: undefined });

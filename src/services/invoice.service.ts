@@ -511,7 +511,12 @@ class InvoiceService {
     const prep = await messages.prepare(invoice.customerId, opts.channel, { preferred: MessageChannel.EMAIL });
     const settings = await getCachedBusinessSettings(this.prisma);
     const template = await loadTemplate(this.prisma, TEMPLATE_NAMES.INVOICE, FALLBACK_BODIES.INVOICE);
-    const body = renderTemplate(
+    // SMS / WhatsApp: the card link goes in the text itself, under the same rules as the email's "Pay online" button.
+    const textLink =
+      prep.channel === MessageChannel.EMAIL
+        ? undefined
+        : (await invoicePaymentInfo(this.prisma, { invoice, method: invoicePaymentMethod(invoice), bank: null, settings })).cta?.url;
+    const rendered = renderTemplate(
       template.body,
       invoiceTemplateVars({
         customerName: invoice.customer.name,
@@ -520,8 +525,10 @@ class InvoiceService {
         dueDate: invoice.dueDate,
         currency: settings?.currency,
         businessName: settings?.businessName,
+        paymentLink: textLink,
       })
     );
+    const body = textLink && !rendered.includes(textLink) ? `${rendered}\n\nPay online: ${textLink}` : rendered;
     // EMAIL: tenant subject, inline summary with payment details and reference, PDF attached when it can be rendered.
     // Without Gotenberg the email still goes out (summary only) and `pdfAttached` is false.
     let emailOpts: Record<string, unknown> = {};

@@ -13,6 +13,8 @@ const autoCreateForCompletedVisit = vi.fn();
 vi.mock("../invoice.service", () => ({
   createInvoiceService: () => ({ autoCreateForCompletedVisit: (...a: unknown[]) => autoCreateForCompletedVisit(...a) }),
 }));
+const queueInvoices = vi.fn();
+vi.mock("../invoice-send-batch.service", () => ({ createInvoiceSendBatchService: () => ({ send: (...a: unknown[]) => queueInvoices(...a) }) }));
 const notifyAdmins = vi.fn();
 vi.mock("../notify", () => ({ notifyAdmins: (...a: unknown[]) => notifyAdmins(...a) }));
 
@@ -134,6 +136,23 @@ describe("parseStopServices", () => {
 });
 
 describe("completeVisit with services (one stop)", () => {
+  it("sendInvoice queues one send for the whole stop, and a retry queues no more", async () => {
+    const stop = [visit("v1"), visit("v2")];
+    const opts = { payment: { method: "STRIPE" }, sendInvoice: true, services: stop.map((v) => ({ visitId: v.id, done: true })) };
+    await complete(makeTp(stop), "v2", opts);
+    expect(queueInvoices).toHaveBeenCalledTimes(1);
+    expect(queueInvoices).toHaveBeenCalledWith({ ids: ["inv-1"] });
+
+    await complete(makeTp(["v1", "v2"].map((id) => visit(id, { status: VisitStatus.COMPLETED }))), "v2", opts);
+    expect(queueInvoices).toHaveBeenCalledTimes(1);
+  });
+
+  it("sendInvoice is ignored when every service was skipped, or the method is not STRIPE", async () => {
+    await complete(makeTp([visit("v1")]), "v1", { payment: { method: "STRIPE" }, sendInvoice: true, services: [{ visitId: "v1", done: false, skipReason: "Wet" }] });
+    await complete(makeTp([visit("v1")]), "v1", { payment: { method: "CASH" }, sendInvoice: true, services: [{ visitId: "v1", done: true }] });
+    expect(queueInvoices).not.toHaveBeenCalled();
+  });
+
   it("completes every done service, one payment for the total on the first done visit", async () => {
     const tp = makeTp([visit("v1"), visit("v2", { price: new Prisma.Decimal(15) }), visit("v3")]);
     const result = await complete(tp, "v2", {

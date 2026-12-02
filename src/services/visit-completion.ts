@@ -5,6 +5,7 @@ import { AppError } from "../lib/app-error";
 import { TEMPLATE_NAMES } from "./message-templates";
 import { getCachedBusinessSettings } from "./settings.service";
 import { createInvoiceService } from "./invoice.service";
+import { createInvoiceSendBatchService } from "./invoice-send-batch.service";
 import { grossOf, round2 } from "../lib/vat";
 import { visitLabelFrom } from "../lib/activity-labels";
 import { DD_SETUP_LINK_EVENT, MANDATE_IN_PLACE } from "./direct-debit.service";
@@ -45,6 +46,8 @@ export interface CompleteVisitOptions {
   actorRole?: string;
   /** Complete (or skip) these services of the visit's stop in one go (docs/PROPERTY_STOPS_PLAN_2026-11-19.md §7.3). */
   services?: StopServiceInput[];
+  /** Also queue the new invoice to the customer (with its card link). Only honoured when the chosen method is STRIPE. */
+  sendInvoice?: boolean;
 }
 
 export interface CompleteVisitResult {
@@ -215,6 +218,18 @@ export function createVisitCompletionService(tp: TenantPrismaClient) {
       data.nextDueDate = nextDueAfter(visit.date, plan.cleaningFrequency, round?.defaultDay);
     }
     return { op: tp.servicePlan.update({ where: { id: planId }, data }) };
+  }
+
+  // Queue the invoice just created on the `invoice.send` outbox (opt-out, channel and dedupe are decided there). Only
+  // the call that created the invoice gets here, so a retried completion never sends twice. Best effort: the work is
+  // already saved, and the office can still send the DRAFT invoice by hand.
+  async function queueInvoiceSend(opts: CompleteVisitOptions, chosen: PaymentMethod | undefined, invoice: CompleteVisitResult["invoice"]) {
+    if (!opts.sendInvoice || chosen !== PaymentMethod.STRIPE || !invoice) return;
+    try {
+      await createInvoiceSendBatchService(tp).send({ ids: [invoice.id] });
+    } catch (err) {
+      console.error(`[visit-completion] queueing invoice ${invoice.id} failed:`, err);
+    }
   }
 
   // One stop (same property, day and technician) completed in one go: every done service is COMPLETED, every
@@ -427,6 +442,7 @@ export function createVisitCompletionService(tp: TenantPrismaClient) {
       } catch (err) {
         console.error(`[visit-completion] auto-invoice failed for visit ${anchor.id}:`, err);
       }
+      await queueInvoiceSend(opts, chosen, invoice);
     }
 
     return {
@@ -624,6 +640,7 @@ export function createVisitCompletionService(tp: TenantPrismaClient) {
       } catch (err) {
         console.error(`[visit-completion] auto-invoice failed for visit ${visit.id}:`, err);
       }
+      await queueInvoiceSend(opts, chosen, invoice);
 
       return {
         id: updated.id,
