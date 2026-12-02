@@ -6365,6 +6365,22 @@ const paths: OpenAPIV3.PathsObject = {
       },
     },
   },
+  "/properties/bulk": {
+    post: {
+      tags: ["Properties"],
+      summary: "Bulk import properties, merged by customer (Customers screen)",
+      description:
+        "Same request and response as POST /setup/step/9/bulk, available after setup is complete. A row joins the customer with the same mobile, then email (existing customers and earlier rows; never a CANCELLED customer), whose own details are not changed; otherwise a customer is created. One service plan per `serviceIds` entry, at its catalogue price. " +
+        "Row errors (the other rows still save) include a round outside the row's service area and a `customerId` that is unknown or cancelled. New properties are geocoded in the background. `201` when any row was saved or on an idempotent replay; `400` when every row failed.",
+      requestBody: jsonBody(ref("SetupPropertyBulkInput")),
+      responses: {
+        "201": jsonResponse("Import result — some or all rows created (or an idempotent replay).", ref("BulkSetupPropertyResult")),
+        "400": jsonResponse("Every row failed validation or failed to commit.", ref("BulkSetupPropertyResult")),
+        "401": ERR[401],
+        "403": ERR[403],
+      },
+    },
+  },
   "/properties/{id}": {
     parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
     get: {

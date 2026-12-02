@@ -4,6 +4,7 @@ import { requireTenantAccess } from "../middleware/requireTenantAccess";
 import { requireBusinessAccess } from "../middleware/requireRole";
 import { AppError } from "../lib/app-error";
 import { asObject, h, requireString, requireNumber, optString, optReqString, optId, optBool, optStringArray, parsePageParams } from "../lib/http";
+import { importProperties } from "../lib/property-import";
 import { PhotoType } from "../generated/tenant-client";
 import {
   assertPositive,
@@ -24,6 +25,8 @@ import {
   PropertyUpdateInput,
 } from "../services/customer.service";
 import { createPropertyServicesService } from "../services/property-services";
+import { createSetupService } from "../services/setup.service";
+import { geocodePropertiesInSequence } from "../services/property-geocoding";
 import { createReportsService } from "../services/reports.service";
 import { createPhotoGalleryService } from "../services/photo-gallery.service";
 
@@ -80,6 +83,26 @@ propertiesRouter.post(
       req.profile?.role ?? undefined,
     );
     res.status(201).json(result);
+  })
+);
+
+// ==========================================================================
+// POST /properties/bulk — Customers screen import. Same body, engine and
+// response as POST /setup/step/9/bulk, but usable after setup and strict (see
+// bulkAddSetupProperties). Rows are merged by customer.
+// ==========================================================================
+propertiesRouter.post(
+  "/bulk",
+  h(async (req, res) => {
+    const { status, result } = await importProperties(createSetupService(req.tenantPrisma!), req.body, { strict: true });
+    // `results` is empty on an idempotent replay, so nothing is logged or geocoded twice.
+    if (result.results.length > 0) {
+      createReportsService(req.tenantPrisma!)
+        .logActivity("PROPERTY_ADDED", `Properties imported: ${result.created}`, req.profile?.id, req.profile?.role ?? undefined)
+        .catch(console.error);
+      void geocodePropertiesInSequence(req.tenantPrisma!, result.results.map((r) => r.property));
+    }
+    res.status(status).json(result);
   })
 );
 

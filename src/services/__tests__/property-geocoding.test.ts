@@ -6,7 +6,7 @@ vi.mock("../../integrations/geocoding/client", async (orig) => ({
   geocodeAddress: (...a: unknown[]) => geocodeAddress(...a),
 }));
 
-import { geocodeProperty, addressChanged, GEOCODE_RESET } from "../property-geocoding";
+import { geocodeProperty, geocodePropertiesInSequence, addressChanged, GEOCODE_RESET } from "../property-geocoding";
 import { hashAddress } from "../../integrations/geocoding/client";
 
 const addr = { addressLine: "1 High St", postcode: "AB1 2CD" };
@@ -54,5 +54,24 @@ describe("geocodeProperty", () => {
 
   it("GEOCODE_RESET clears every geocode column", () => {
     expect(GEOCODE_RESET).toMatchObject({ latitude: null, geocodePrecision: null, geocodePlaceId: null, geocodeAddressHash: null, geocodeAttempts: 0 });
+  });
+});
+
+describe("geocodePropertiesInSequence", () => {
+  it("handles one property at a time and carries on after a failed update", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let active = 0;
+    geocodeAddress.mockImplementation(async () => {
+      expect(++active).toBe(1);
+      await new Promise((r) => setTimeout(r, 1));
+      active--;
+      return { result: null, error: "none" };
+    });
+    const t = tp();
+    t.property.update.mockRejectedValueOnce(new Error("gone"));
+    await geocodePropertiesInSequence(t as never, [{ id: "a", ...addr }, { id: "b", ...addr }]);
+    expect(t.property.update.mock.calls.map(([c]) => c.where.id)).toEqual(["a", "b"]);
+    expect(logged).toHaveBeenCalledTimes(1);
+    logged.mockRestore();
   });
 });

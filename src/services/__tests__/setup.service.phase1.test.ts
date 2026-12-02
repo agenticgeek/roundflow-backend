@@ -437,3 +437,13 @@ describe("activation (A2, X-1, X-2, GAP-016)", () => {
     expect(created.visitsGenerated).toBe(preview.total);
   });
 });
+
+it("rule 2: single and bulk wizard matching leave out CANCELLED customers; the round/area check stays off for the wizard", async () => {
+  const p = makePrisma();
+  p.round.findMany.mockResolvedValue([{ id: "round1", status: "ACTIVE", frequency: null, defaultDay: null, serviceAreaId: "other-area" }]);
+  await svcFor(p).addSetupProperty({ ...baseInput, phone: "07700900201" });
+  const res = await svcFor(p).bulkAddSetupProperties([{ ...baseInput, phone: "07700900201" }]);
+  expect(res.created).toBe(1);
+  const indexQueries = p.customer.findMany.mock.calls.map(([a]: any) => a.where).filter((w: any) => w.OR);
+  expect(indexQueries.map((w: any) => w.status)).toEqual([{ not: "CANCELLED" }, { not: "CANCELLED" }]);
+});

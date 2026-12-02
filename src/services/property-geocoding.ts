@@ -46,3 +46,14 @@ export async function geocodeProperty(tp: TenantPrismaClient, propertyId: string
       : { geocodeAttempts: { increment: 1 }, geocodeError: error },
   });
 }
+
+// Bulk import: one property at a time, so an import never fires hundreds of
+// lookups at once. Never rejects; whatever is missed is left to the backfill job.
+export async function geocodePropertiesInSequence(
+  tp: TenantPrismaClient,
+  properties: Array<AddressParts & { id: string }>
+): Promise<void> {
+  for (const { id, addressLine, postcode } of properties) {
+    await geocodeProperty(tp, id, { addressLine, postcode }).catch(console.error);
+  }
+}

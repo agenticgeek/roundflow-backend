@@ -41,6 +41,7 @@ import { CustomerIndex } from "../lib/customer-match";
 import { rowError, type RowError } from "../lib/row-error";
 import { assertSectorsInServiceArea } from "../lib/postcode-sectors";
 import { buildActivationPlan, loadActivationInputs } from "./activation-plan";
+import { assertRoundMatchesArea } from "./customer.service";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -899,20 +900,24 @@ class SetupService {
     return new Map(rows.map((s) => [s.id, { defaultPrice: Number(s.defaultPrice), active: s.active, name: s.name }]));
   }
 
-  // Every existing customer's mobile/email, for GAP-010 matching. Setup-sized
-  // data (one tenant's customer list), so one query beats per-row lookups.
+  // Every existing customer's mobile/email, for GAP-010 matching; CANCELLED
+  // (deleted) customers are never matched. One tenant's customer list, so one
+  // query beats per-row lookups.
   private async loadCustomerIndex(): Promise<CustomerIndex> {
     const rows = await this.prisma.customer.findMany({
-      where: { OR: [{ phone: { not: null } }, { email: { not: null } }] },
+      where: { status: { not: LifecycleStatus.CANCELLED }, OR: [{ phone: { not: null } }, { email: { not: null } }] },
       select: { id: true, phone: true, email: true },
     });
     return new CustomerIndex(rows);
   }
 
+  // `strict` (POST /properties/bulk): the round must belong to the row's service
+  // area, customerId must not be a cancelled customer, and every earlier row's
+  // mobile/email is matched, including rows that joined an existing customer.
   async bulkAddSetupProperties(
     inputs: SetupPropertyInput[],
     idempotencyKey?: string,
-    opts: { allowFrequencyMismatch?: boolean } = {}
+    opts: { allowFrequencyMismatch?: boolean; strict?: boolean } = {}
   ): Promise<BulkSetupPropertyResult> {
     if (idempotencyKey) {
       const existing = await this.prisma.bulkImportAttempt.findUnique({ where: { idempotencyKey } });
@@ -973,7 +978,7 @@ class SetupService {
       const distinctRoundIds = [...new Set(candidates.map((c) => c.input.roundId))];
       const foundRounds = await this.prisma.round.findMany({
         where: { id: { in: distinctRoundIds } },
-        select: { id: true, status: true, frequency: true, defaultDay: true },
+        select: { id: true, status: true, frequency: true, defaultDay: true, serviceAreaId: true },
       });
       const foundRoundMap = new Map(foundRounds.map((r) => [r.id, r]));
 
@@ -981,9 +986,9 @@ class SetupService {
         ...new Set(candidates.map((c) => c.input.customerId).filter((id): id is string => !!id)),
       ];
       const foundCustomers = distinctCustomerIds.length
-        ? await this.prisma.customer.findMany({ where: { id: { in: distinctCustomerIds } }, select: { id: true } })
+        ? await this.prisma.customer.findMany({ where: { id: { in: distinctCustomerIds } }, select: { id: true, status: true } })
         : [];
-      const foundCustomerSet = new Set(foundCustomers.map((c) => c.id));
+      const customerStatusById = new Map(foundCustomers.map((c) => [c.id, c.status]));
 
       for (const c of candidates) {
         if (!foundAreaSet.has(c.input.serviceAreaId)) {
@@ -999,9 +1004,21 @@ class SetupService {
           errors.push(rowError(c.originalIndex, "roundId", "roundId must reference an ACTIVE round"));
           continue;
         }
-        if (c.input.customerId && !foundCustomerSet.has(c.input.customerId)) {
+        if (c.input.customerId && !customerStatusById.has(c.input.customerId)) {
           errors.push(rowError(c.originalIndex, "customerId", `Customer not found: ${c.input.customerId}`));
           continue;
+        }
+        if (opts.strict) {
+          if (c.input.customerId && customerStatusById.get(c.input.customerId) === LifecycleStatus.CANCELLED) {
+            errors.push(rowError(c.originalIndex, "customerId", "Cannot add a property to a cancelled customer"));
+            continue;
+          }
+          try {
+            assertRoundMatchesArea(round, c.input.serviceAreaId); // B4
+          } catch (err) {
+            errors.push(rowError(c.originalIndex, "roundId", (err as Error).message));
+            continue;
+          }
         }
         // GAP-009: an omitted frequency inherits the round's; a different one
         // is rejected unless the caller opted in with allowFrequencyMismatch.
@@ -1055,6 +1072,9 @@ class SetupService {
       // the batch commits, so a failed batch can't leave later rows pointing
       // at a customer that was never written.
       const pending = new CustomerIndex();
+      // Strict: one combined index, so a mobile from an earlier row wins over
+      // an existing customer's email.
+      if (opts.strict) pending.merge(committed);
 
       // IDs generated up front so customer/property/servicePlan rows can be
       // inserted with createMany (3 queries per batch) instead of looping
@@ -1067,9 +1087,9 @@ class SetupService {
       // createMany statements as one batched (non-interactive) request, so
       // there's no long-lived transaction to time out.
       const rows = batch.map((c) => {
-        const matchedId = c.input.customerId || committed.find(c.input) || pending.find(c.input);
+        const matchedId = c.input.customerId || (opts.strict ? null : committed.find(c.input)) || pending.find(c.input);
         const customerId = matchedId ?? randomUUID();
-        if (!matchedId) pending.add(customerId, c.input);
+        if (!matchedId || opts.strict) pending.add(customerId, c.input);
         return {
           ...c,
           inp: c.input,
@@ -1082,6 +1102,12 @@ class SetupService {
       const newCustomerRows = rows.filter((r) => r.isNewCustomer);
 
       try {
+        // Strict: a matched customer's plans default to their own payment method, as when adding a property to a customer.
+        const matchedIds = opts.strict ? rows.filter((r) => !r.isNewCustomer).map((r) => r.customerId) : [];
+        const matched = matchedIds.length
+          ? await this.prisma.customer.findMany({ where: { id: { in: matchedIds } }, select: { id: true, paymentMethod: true } })
+          : [];
+        const ownMethod = new Map(matched.map((c) => [c.id, c.paymentMethod]));
         await this.prisma.$transaction([
           this.prisma.customer.createMany({
             data: newCustomerRows.map(({ inp, customerId }) => ({
@@ -1108,13 +1134,13 @@ class SetupService {
             })),
           }),
           this.prisma.servicePlan.createMany({
-            data: rows.flatMap(({ inp, propertyId, plans, cleaningFrequency, nextDueDate }) =>
+            data: rows.flatMap(({ inp, customerId, propertyId, plans, cleaningFrequency, nextDueDate }) =>
               plans.map((plan) => ({
                 id: plan.id,
                 propertyId,
                 serviceId: plan.serviceId,
                 price: plan.price,
-                paymentMethod: (inp.paymentMethod as PaymentMethod) ?? defaultPaymentMethod,
+                paymentMethod: (inp.paymentMethod as PaymentMethod) ?? ownMethod.get(customerId) ?? defaultPaymentMethod,
                 cleaningFrequency,
                 nextDueDate,
               }))
