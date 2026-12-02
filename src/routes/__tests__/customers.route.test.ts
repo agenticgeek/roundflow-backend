@@ -2,6 +2,7 @@ import { it, expect, vi, beforeEach } from "vitest";
 import request from "supertest";
 import express from "express";
 
+const getCustomers = vi.fn();
 const searchCustomers = vi.fn();
 const getVisitHistory = vi.fn();
 const setBadDebt = vi.fn();
@@ -10,6 +11,7 @@ const getCustomerDetail = vi.fn();
 const updateCustomer = vi.fn();
 vi.mock("../../services/customer.service", () => ({
   createCustomerService: vi.fn(() => ({
+    getCustomers,
     searchCustomers,
     getVisitHistory,
     setBadDebt,
@@ -67,6 +69,24 @@ it.each([["/customers/search"], ["/customers/search?q=%20"], ["/customers/search
   async (url) => {
     expect((await request(makeApp()).get(url)).status).toBe(400);
     expect(searchCustomers).not.toHaveBeenCalled();
+  }
+);
+
+// ── GET /customers?propertyGroup= ───────────────────────────────────────────
+
+it.each(["commercial", "residential", "unset", undefined])("GET /customers passes propertyGroup %s with the other filters", async (propertyGroup) => {
+  getCustomers.mockResolvedValue({ customers: [] });
+  const query = { search: "high", roundId: "r1", status: "HOLD", ...(propertyGroup ? { propertyGroup } : {}) };
+  const res = await request(makeApp()).get("/customers").query(query);
+  expect(res.status).toBe(200);
+  expect(getCustomers).toHaveBeenCalledWith({ search: "high", roundId: "r1", status: "HOLD", propertyGroup, page: 1, pageSize: 50 }, "ADMIN");
+});
+
+it.each(["propertyGroup=office", "propertyGroup=", "propertyGroup=COMMERCIAL", "propertyGroup=constructor", "propertyGroup=unset&propertyGroup=commercial"])(
+  "GET /customers?%s → 400",
+  async (query) => {
+    expect((await request(makeApp()).get(`/customers?${query}`)).status).toBe(400);
+    expect(getCustomers).not.toHaveBeenCalled();
   }
 );
 
