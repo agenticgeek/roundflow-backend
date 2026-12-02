@@ -726,6 +726,99 @@ it("getCustomers({status:'HOLD', roundId}) combines the roundId filter with the 
   expect(findManyArgs.where.properties.some.visits.some.paymentHold).toBe(true);
 });
 
+// ── getCustomers: propertyGroup ────────────────────────────────────────────
+
+/** One customer with these properties; returns the list row and the `where` sent to the database. */
+async function listWithProperties(filters: Record<string, unknown>, properties: Array<Record<string, unknown>>) {
+  const prisma = makePrisma();
+  mockSummaryCounts(prisma, { total: 1, active: 1, holds: 0 });
+  (prisma.customer.count as ReturnType<typeof vi.fn>).mockResolvedValueOnce(1);
+  (prisma.customer.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([
+    {
+      ...makeListedCustomer({ id: "c1" }),
+      properties: properties.map((p) => ({
+        status: "ACTIVE", propertyType: null, addressLine: "1 Test St", postcode: "T1 1TT", roundId: null, round: null, servicePlans: [], visits: [], ...p,
+      })),
+    },
+  ]);
+  const result = await createCustomerService(prisma).getCustomers(filters, UserRole.ADMIN);
+  const where = (prisma.customer.findMany as ReturnType<typeof vi.fn>).mock.calls[0][0].where;
+  // The total must be counted with the same filter as the page.
+  expect((prisma.customer.count as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0].where).toEqual(where);
+  return { where, row: result.customers[0] };
+}
+
+it.each([
+  ["commercial", { in: ["COMMERCIAL", "OFFICE"] }, "office"],
+  ["residential", { in: ["HOUSE", "FLAT_APARTMENT", "CONSERVATORY"] }, "flat"],
+  ["unset", null, "untyped"],
+] as const)("getCustomers({propertyGroup:'%s'}) filters in the database and shows a matching property", async (propertyGroup, propertyType, shown) => {
+  const { where, row } = await listWithProperties({ propertyGroup }, [
+    { id: "removed-flat", propertyType: "FLAT_APARTMENT", status: "CANCELLED" },
+    { id: "removed-office", propertyType: "OFFICE", status: "CANCELLED" },
+    { id: "flat", propertyType: "FLAT_APARTMENT" },
+    { id: "office", propertyType: "OFFICE", status: "PAUSED" },
+    { id: "untyped", propertyType: null },
+  ]);
+  expect(where.properties).toEqual({ some: { propertyType, status: { not: "CANCELLED" } } });
+  expect(row.propertyId).toBe(shown);
+});
+
+it("getCustomers({propertyGroup, roundId}) needs one property to match both, and shows that one", async () => {
+  const { where, row } = await listWithProperties({ propertyGroup: "commercial", roundId: "r1" }, [
+    { id: "house-in-round", propertyType: "HOUSE", roundId: "r1" },
+    { id: "shop-elsewhere", propertyType: "COMMERCIAL", roundId: "r2" },
+    { id: "shop-in-round", propertyType: "COMMERCIAL", roundId: "r1" },
+  ]);
+  expect(where.properties).toEqual({
+    some: { roundId: "r1", propertyType: { in: ["COMMERCIAL", "OFFICE"] }, status: { not: "CANCELLED" } },
+  });
+  expect(row.propertyId).toBe("shop-in-round");
+});
+
+it("getCustomers({propertyGroup, status:'HOLD', roundId}) keeps every property filter on the same property", async () => {
+  const { where, row } = await listWithProperties({ propertyGroup: "commercial", status: "HOLD", roundId: "r1" }, [
+    { id: "shop", propertyType: "COMMERCIAL", roundId: "r1" },
+    { id: "held-office", propertyType: "OFFICE", roundId: "r1", visits: [{ paymentHold: true, technicianId: null, technician: null }] },
+  ]);
+  expect(where.properties).toEqual({
+    some: {
+      roundId: "r1",
+      propertyType: { in: ["COMMERCIAL", "OFFICE"] },
+      status: { not: "CANCELLED" },
+      visits: { some: { paymentHold: true, status: { in: ["SCHEDULED", "IN_PROGRESS"] } } },
+    },
+  });
+  expect(row).toMatchObject({ propertyId: "held-office", onHold: true });
+});
+
+it("getCustomers({propertyGroup, search}) keeps both filters", async () => {
+  const { where } = await listWithProperties({ propertyGroup: "residential", search: "high" }, [{ id: "h", propertyType: "HOUSE" }]);
+  expect(where.OR).toHaveLength(3);
+  expect(where.properties.some.propertyType.in).toContain("HOUSE");
+});
+
+it("getCustomers({propertyGroup, status:'CANCELLED'}) includes removed properties", async () => {
+  const { where, row } = await listWithProperties({ propertyGroup: "commercial", status: "CANCELLED" }, [
+    { id: "house", propertyType: "HOUSE", status: "CANCELLED" },
+    { id: "office", propertyType: "OFFICE", status: "CANCELLED" },
+  ]);
+  expect(where.status).toBe("CANCELLED");
+  expect(where.properties).toEqual({ some: { propertyType: { in: ["COMMERCIAL", "OFFICE"] } } });
+  expect(row.propertyId).toBe("office");
+});
+
+it("updateProperty clears the property type when it is null", async () => {
+  const prisma = makePrisma();
+  (prisma.property.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+    id: "p1", addressLine: "1 High St", postcode: "NE66 1AA", roundId: null, serviceAreaId: null, servicePlans: [],
+  });
+  const tx = { ...makePrisma(), property: { update: vi.fn().mockResolvedValue({ id: "p1" }) } };
+  (prisma.$transaction as ReturnType<typeof vi.fn>).mockImplementation((cb: any) => cb(tx));
+  await createCustomerService(prisma).updateProperty("p1", { propertyType: null });
+  expect(tx.property.update.mock.calls[0][0].data.propertyType).toBeNull();
+});
+
 it.each(["ACTIVE", "PAUSED", "CANCELLED", undefined] as const)(
   "getCustomers(%s) uses plain status where and the standard count+findMany path",
   async (status) => {

@@ -12,6 +12,8 @@ const autoCreateForCompletedVisit = vi.fn();
 vi.mock("../invoice.service", () => ({
   createInvoiceService: () => ({ autoCreateForCompletedVisit: (...a: unknown[]) => autoCreateForCompletedVisit(...a) }),
 }));
+const queueInvoices = vi.fn();
+vi.mock("../invoice-send-batch.service", () => ({ createInvoiceSendBatchService: () => ({ send: (...a: unknown[]) => queueInvoices(...a) }) }));
 
 import {
   createVisitCompletionService,
@@ -492,6 +494,64 @@ describe("QA batch 2026-11-03 (A1, A3, A6)", () => {
     expect(res2.status).toBe("COMPLETED");
     expect(res2.invoice).toBeNull();
     expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+});
+
+describe("sendInvoice: queue the new invoice and card link", () => {
+  const run = async (opts: Record<string, unknown>, visit: Record<string, unknown> = {}) => {
+    const tp = makeTp();
+    tp.visit.findUnique.mockResolvedValue(baseVisit(visit));
+    return createVisitCompletionService(tp as any).completeVisit("v1", opts as any);
+  };
+  beforeEach(() => {
+    autoCreateForCompletedVisit.mockResolvedValue({ invoiceId: "inv1", status: "DRAFT" });
+  });
+
+  it("queues the created invoice through the invoice.send flow when the technician chose STRIPE", async () => {
+    const res = await run({ payment: { method: "STRIPE" }, sendInvoice: true });
+    expect(queueInvoices).toHaveBeenCalledTimes(1);
+    expect(queueInvoices).toHaveBeenCalledWith({ ids: ["inv1"] });
+    expect(res).toEqual({ id: "visit-12345678", status: "COMPLETED", payment: null, invoice: { id: "inv1", status: "DRAFT" } });
+  });
+
+  it.each([undefined, false])("sends nothing when sendInvoice is %s (older app versions)", async (sendInvoice) => {
+    await run({ payment: { method: "STRIPE" }, sendInvoice });
+    expect(queueInvoices).not.toHaveBeenCalled();
+  });
+
+  it.each(["CASH", "CHEQUE", "BACS", "GOCARDLESS", "NONE"])("ignores the flag for %s", async (method) => {
+    await run({ payment: { method, chequeNumber: "1" }, sendInvoice: true });
+    expect(queueInvoices).not.toHaveBeenCalled();
+  });
+
+  it("ignores the flag when the technician chose nothing, even if the usual method is STRIPE", async () => {
+    await run({ sendInvoice: true }, { paymentMethod: PaymentMethod.STRIPE });
+    expect(queueInvoices).not.toHaveBeenCalled();
+  });
+
+  it("queues nothing when no invoice was created (payment hold, or another request already created it)", async () => {
+    autoCreateForCompletedVisit.mockResolvedValue(null);
+    await run({ payment: { method: "STRIPE" }, sendInvoice: true });
+    expect(queueInvoices).not.toHaveBeenCalled();
+  });
+
+  it("a retry of the same completion does not queue a second send", async () => {
+    const tp = makeTp();
+    tp.visit.findUnique.mockResolvedValueOnce(baseVisit()).mockResolvedValue(baseVisit({ status: VisitStatus.COMPLETED }));
+    const svc = createVisitCompletionService(tp as any);
+    const opts = { payment: { method: "STRIPE" as const }, sendInvoice: true };
+    await svc.completeVisit("v1", opts);
+    expect((await svc.completeVisit("v1", opts)).status).toBe("COMPLETED");
+    expect(queueInvoices).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queueing failure leaves the completion and its invoice successful", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    queueInvoices.mockRejectedValueOnce(new Error("outbox down"));
+    const res = await run({ payment: { method: "STRIPE" }, sendInvoice: true });
+    expect(res).toMatchObject({ status: "COMPLETED", invoice: { id: "inv1", status: "DRAFT" } });
+    expect(err).toHaveBeenCalledWith(expect.stringContaining("queueing invoice inv1 failed"), expect.any(Error));
     err.mockRestore();
   });
 });

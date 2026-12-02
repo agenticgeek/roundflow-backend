@@ -18,7 +18,8 @@ export interface InvoicePaymentInfo {
 }
 
 /**
- * What an invoice email tells the customer about HOW to pay, driven by the customer's payment method:
+ * What an invoice message tells the customer about HOW to pay, driven by the customer's payment method (SMS and
+ * WhatsApp use only the link):
  *   STRIPE → a "Pay online" Stripe Checkout link (bank details only as a fallback when no link could be made);
  *   BACS   → the tenant's bank details;
  *   no default method → whichever of the two is available;
@@ -52,7 +53,7 @@ export async function invoicePaymentInfo(
         cta = { label: "Pay online", url: link.url };
       }
     } catch (err) {
-      console.error(`[invoices] invoice ${invoice.invoiceNumber} emailed without a payment link:`, (err as Error).message);
+      console.error(`[invoices] invoice ${invoice.invoiceNumber} sent without a payment link:`, (err as Error).message);
     }
   }
 

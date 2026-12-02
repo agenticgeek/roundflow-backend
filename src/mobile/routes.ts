@@ -464,10 +464,12 @@ mobileRouter.post("/chat/messages", h(async (req, res) => {
 // services?: [{ visitId, done, skipReason? }] completes the whole stop (every service at the property today) in one
 // go: one payment for the total, one invoice with a line per service, one customer message (§7.3 of
 // docs/PROPERTY_STOPS_PLAN_2026-11-19.md). Without it, just this visit.
+// sendInvoice?: boolean also queues the new invoice (with its card link) to the customer; ignored unless STRIPE was chosen.
 mobileRouter.patch("/visits/:id/complete", ...visitWrite, h(async (req, res) => {
   const body = asObject(req.body);
   const payment = parseCompletionPayment(body);
   const services = parseStopServices(body);
+  const sendInvoice = optBool(body.sendInvoice, "sendInvoice");
   const note = optString(body.note, "note", { maxLength: 2000 });
   const result = await createVisitCompletionService(tp(req)).completeVisit(req.params.id, {
     payment,
@@ -475,6 +477,7 @@ mobileRouter.patch("/visits/:id/complete", ...visitWrite, h(async (req, res) => 
     actorProfileId: req.profile!.id,
     actorRole: req.profile!.role,
     ...(services ? { services } : {}),
+    ...(sendInvoice ? { sendInvoice } : {}),
   });
   res.json(result);
 }));

@@ -22,6 +22,7 @@ import type {
 import { UserRole } from "@prisma/client";
 import type { TenantPrismaClient } from "../lib/tenant-prisma-manager";
 import { AppError } from "../lib/app-error";
+import { PROPERTY_GROUP_TYPES, type PropertyGroup } from "../lib/validation";
 import { getCachedBusinessSettings } from "./settings.service";
 import { isLocationApproximate } from "../integrations/geocoding/client";
 import { geocodeProperty, addressChanged, GEOCODE_RESET } from "./property-geocoding";
@@ -52,7 +53,7 @@ type ResolvedRound = {
   serviceAreaId: string | null;
 };
 
-function assertRoundMatchesArea(
+export function assertRoundMatchesArea(
   round: { id: string; serviceAreaId: string | null },
   propertyAreaId: string | null | undefined
 ): void {
@@ -71,6 +72,7 @@ export interface CustomerListFilters {
   search?: string;
   roundId?: string;
   status?: string; // ACTIVE | PAUSED | CANCELLED | HOLD
+  propertyGroup?: PropertyGroup;
   page?: number;     // 1-based, default 1
   pageSize?: number; // default 50, max 100
 }
@@ -467,7 +469,7 @@ class CustomerService {
   ): Promise<CustomerListResult> {
     const hideFinancials = viewerRole === UserRole.TECHNICIAN;
     const now = new Date();
-    const { search, roundId, status } = filters;
+    const { search, roundId, status, propertyGroup } = filters;
     if (status && !["ACTIVE", "PAUSED", "CANCELLED", "HOLD"].includes(status)) {
       throw new AppError(400, `Invalid status: ${status}. Use ACTIVE|PAUSED|CANCELLED|HOLD.`);
     }
@@ -484,7 +486,15 @@ class CustomerService {
         { properties: { some: { postcode: { contains: search, mode: "insensitive" } } } },
       ];
     }
-    if (roundId) where.properties = { some: { roundId } };
+    // Every property-level filter goes into one `some`, so the SAME property must match them all.
+    const propertyWhere: Prisma.PropertyWhereInput = {};
+    if (roundId) propertyWhere.roundId = roundId;
+    const groupTypes: Array<PropertyType | null> | null = propertyGroup ? PROPERTY_GROUP_TYPES[propertyGroup] : null;
+    if (propertyGroup) {
+      propertyWhere.propertyType = propertyGroup === "unset" ? null : { in: PROPERTY_GROUP_TYPES[propertyGroup] };
+      // A removed property must not bring its customer into a group.
+      if (status !== "CANCELLED") propertyWhere.status = { not: LifecycleStatus.CANCELLED };
+    }
     // Deleted (CANCELLED) customers are only listed when asked for explicitly.
     where.status = { not: LifecycleStatus.CANCELLED };
     // A paused service plan is not a customer-level status in the schema, so
@@ -510,13 +520,9 @@ class CustomerService {
       // HOLD is a derived filter (paymentHold lives on Visit, not Customer) —
       // push it into `where` as a semi-join, same pattern as the paymentHolds
       // summary count above, so it flows through the standard count+findMany path.
-      where.properties = {
-        some: {
-          ...(roundId ? { roundId } : {}),
-          visits: { some: { paymentHold: true, status: { in: OPEN_VISIT } } },
-        },
-      };
+      propertyWhere.visits = { some: { paymentHold: true, status: { in: OPEN_VISIT } } };
     }
+    if (Object.keys(propertyWhere).length > 0) where.properties = { some: propertyWhere };
 
     // Summary KPIs are always business-wide — never filtered or paginated.
     const [totalCustomers, active, paymentHolds, dueAgg] = await Promise.all([
@@ -564,9 +570,18 @@ class CustomerService {
 
     type FetchedCustomer = Prisma.CustomerGetPayload<{ include: typeof listInclude }>;
 
+    // With a property group, the row shows a property that passed the filter (mirrors `propertyWhere`).
+    const matchesGroup = (p: FetchedCustomer["properties"][number]): boolean =>
+      !groupTypes ||
+      (groupTypes.includes(p.propertyType) &&
+        (status === "CANCELLED" || p.status !== LifecycleStatus.CANCELLED) &&
+        (!roundId || p.roundId === roundId) &&
+        (status !== "HOLD" || p.visits.some((v) => v.paymentHold)));
+
     const toRow = (c: FetchedCustomer): CustomerListRow => {
+      const candidates = c.properties.filter(matchesGroup);
       const property =
-        c.properties.find((p) => p.status === LifecycleStatus.ACTIVE) ?? c.properties[0];
+        candidates.find((p) => p.status === LifecycleStatus.ACTIVE) ?? candidates[0];
       if (!property) {
         // A customer with no property is still listed (and searchable) so it is never invisible.
         return {
@@ -1468,7 +1483,7 @@ class CustomerService {
           addressLine: input.addressLine,
           postcode: input.postcode,
           propertyName: input.propertyName,
-          propertyType: input.propertyType ?? undefined,
+          propertyType: input.propertyType, // null = clear
           serviceAreaId: input.serviceAreaId,
           accessNotes: input.accessNotes,
           riskNotes: input.riskNotes,

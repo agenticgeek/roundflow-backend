@@ -3983,6 +3983,29 @@ const inputSchemas: Record<string, OpenAPIV3.SchemaObject> = {
     example: { name: "James Fisher" },
   },
 
+  OwnerTransferTokenInput: {
+    type: "object",
+    required: ["token"],
+    properties: { token: { type: "string", description: "The token from the emailed link's fragment." } },
+  },
+  OwnerTransferResult: {
+    type: "object",
+    required: ["pending"],
+    properties: {
+      pending: {
+        type: "object",
+        nullable: true,
+        required: ["newEmail", "expiresAt", "createdAt", "expired"],
+        properties: {
+          newEmail: { type: "string" },
+          expiresAt: { type: "string", format: "date-time" },
+          createdAt: { type: "string", format: "date-time" },
+          expired: { type: "boolean" },
+        },
+      },
+    },
+  },
+
   ComplaintCreateInput: {
     type: "object",
     required: ["customerId", "title"],
@@ -4971,6 +4994,11 @@ const reusableResponses: Record<string, OpenAPIV3.ResponseObject> = {
 // 6. Paths.
 // ---------------------------------------------------------------------------
 
+const TRANSFER_LINK_INVALID = errorResponse(
+  "The link is unknown, expired, used, cancelled or replaced (TRANSFER_LINK_INVALID; the cases are not told apart).",
+  "This transfer link is no longer valid. It may have expired, been used, cancelled or replaced."
+);
+
 const paths: OpenAPIV3.PathsObject = {
   // ---- Health ----
   "/health": {
@@ -5105,6 +5133,8 @@ const paths: OpenAPIV3.PathsObject = {
         "200": jsonResponse("Profile already existed (idempotent).", ref("SignupResponse")),
         "400": ERR[400],
         "401": ERR[401],
+        "403": errorResponse("This login transferred its account away, so it is not given a new business (ACCOUNT_TRANSFERRED).", "This RoundFlow account was transferred to another login. Sign in with the new email address."),
+        "409": errorResponse("An account transfer to the caller's address is waiting (TRANSFER_PENDING).", "A RoundFlow account is waiting to be transferred to this email. Open the link in the transfer email to finish."),
       },
     },
   },
@@ -5237,6 +5267,79 @@ const paths: OpenAPIV3.PathsObject = {
         ),
         "404": ERR[404],
         "410": ERR[410],
+      },
+    },
+  },
+
+  // ---- Owner email transfer ----
+  "/owner-transfer": {
+    get: {
+      tags: ["Account transfer"],
+      summary: "Your pending account transfer (ADMIN)",
+      responses: {
+        "200": jsonResponse("The pending transfer, or null. Never includes the link's token.", ref("OwnerTransferResult")),
+        "401": ERR[401],
+        "403": ERR[403],
+      },
+    },
+    post: {
+      tags: ["Account transfer"],
+      summary: "Start transferring your own account to another email (ADMIN)",
+      description:
+        "Emails a warning to the caller's current address, then a single-use link (24 hours) to the new one. Replaces any pending transfer. " +
+        "The caller must have signed in within the last 10 minutes (JWT `amr`), otherwise 403 RECENT_SIGN_IN_REQUIRED. The answer is the same whether or not the new address has a login.",
+      requestBody: jsonBody({ type: "object", required: ["newEmail"], properties: { newEmail: { type: "string", format: "email" } } }),
+      responses: {
+        "201": jsonResponse("Transfer started and both emails sent.", ref("OwnerTransferResult")),
+        "400": errorResponse("Invalid address (INVALID_EMAIL_ADDRESS), or already the caller's own (TRANSFER_SAME_EMAIL).", "Enter a valid email address"),
+        "401": ERR[401],
+        "403": errorResponse("Not an administrator (ADMIN_ONLY), or no recent sign-in (RECENT_SIGN_IN_REQUIRED).", "For your security, please sign in again and then retry."),
+        "409": errorResponse("The caller's login has no email address to warn (TRANSFER_NO_EMAIL).", "Your login has no email address to warn, so it cannot be transferred."),
+        "429": ERR[429],
+        "503": errorResponse("Email is not set up or could not be sent; no transfer is pending (TRANSFER_EMAIL_FAILED).", "We could not send the transfer emails, so the transfer was not started. Please try again later."),
+      },
+    },
+    delete: {
+      tags: ["Account transfer"],
+      summary: "Cancel your pending account transfer (ADMIN)",
+      responses: { "204": { description: "Cancelled, or there was nothing to cancel." }, "401": ERR[401], "403": ERR[403] },
+    },
+  },
+  "/owner-transfer/preview": {
+    post: {
+      tags: ["Account transfer"],
+      summary: "Check a transfer link (public)",
+      description: "The token is sent in the body so it never reaches an access log.",
+      security: [],
+      requestBody: jsonBody(ref("OwnerTransferTokenInput")),
+      responses: {
+        "200": jsonResponse("The address the link was sent to.", {
+          type: "object",
+          required: ["email", "expiresAt"],
+          properties: { email: { type: "string" }, expiresAt: { type: "string", format: "date-time" } },
+        }),
+        "400": ERR[400],
+        "410": TRANSFER_LINK_INVALID,
+        "429": ERR[429],
+      },
+    },
+  },
+  "/owner-transfer/accept": {
+    post: {
+      tags: ["Account transfer"],
+      summary: "Take over the account with a transfer link",
+      description:
+        "Called after signing in (password or Google) with the address the link was sent to, with a login that has no Profile. " +
+        "Moves `Profile.supabaseUserId` to the caller; role, tenant, settings and profile id stay. The old login loses access at once.",
+      requestBody: jsonBody(ref("OwnerTransferTokenInput")),
+      responses: {
+        "204": { description: "Transferred. The caller now has the account." },
+        "400": ERR[400],
+        "401": ERR[401],
+        "403": errorResponse("Signed in with a different address (TRANSFER_EMAIL_MISMATCH).", "This transfer was sent to a different email address"),
+        "409": errorResponse("The caller already has a Profile (PROFILE_EXISTS).", "This login already has a RoundFlow account, so it cannot take over another one."),
+        "410": TRANSFER_LINK_INVALID,
+        "429": ERR[429],
       },
     },
   },
@@ -6142,12 +6245,13 @@ const paths: OpenAPIV3.PathsObject = {
       tags: ["Customers"],
       summary: "List customers + summary KPIs (Screen 14)",
       description:
-        "Search + filter, paginated (`page`/`pageSize`, default 1/50, max pageSize 100). `?search=` matches name/addressLine/postcode (case-insensitive contains); `?roundId=` filters by assigned round; `?status=` ∈ ACTIVE|PAUSED|CANCELLED|HOLD (HOLD is derived from paymentHold visits). Summary KPIs are business-wide (not filtered). " +
+        "Search + filter, paginated (`page`/`pageSize`, default 1/50, max pageSize 100). `?search=` matches name/addressLine/postcode (case-insensitive contains); `?roundId=` filters by assigned round; `?status=` ∈ ACTIVE|PAUSED|CANCELLED|HOLD (HOLD is derived from paymentHold visits); `?propertyGroup=` ∈ commercial (COMMERCIAL, OFFICE) | residential (HOUSE, FLAT_APARTMENT, CONSERVATORY) | unset (no type). With `propertyGroup`, one property must match the group, `roundId` and HOLD together, and the row shows that property; customers without a property are left out. Summary KPIs are business-wide (not filtered). " +
         "Rows carry `paymentStatus` as the uppercase enum NONE|PAID|UNPAID|OVERDUE|ON_HOLD|FAILED (BREAKING — was lowercase paid/hold/pending/overdue/failed/none), plus `nextDue` and `badDebt`; `amountDue` = unpaid SENT invoices.",
       parameters: [
         { name: "search", in: "query", required: false, schema: { type: "string" } },
         { name: "roundId", in: "query", required: false, schema: { type: "string" } },
         { name: "status", in: "query", required: false, schema: { type: "string", enum: ["ACTIVE", "PAUSED", "CANCELLED", "HOLD"] } },
+        { name: "propertyGroup", in: "query", required: false, schema: { type: "string", enum: ["commercial", "residential", "unset"] } },
         { name: "page", in: "query", required: false, schema: { type: "integer", minimum: 1, default: 1 } },
         { name: "pageSize", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } , description: "Values above the maximum are clamped to it (no error)." },
       ],
@@ -6362,6 +6466,22 @@ const paths: OpenAPIV3.PathsObject = {
         "401": ERR[401],
         "403": ERR[403],
         "404": ERR[404],
+      },
+    },
+  },
+  "/properties/bulk": {
+    post: {
+      tags: ["Properties"],
+      summary: "Bulk import properties, merged by customer (Customers screen)",
+      description:
+        "Same request and response as POST /setup/step/9/bulk, available after setup is complete. A row joins the customer with the same mobile, then email (existing customers and earlier rows; never a CANCELLED customer), whose own details are not changed; otherwise a customer is created. One service plan per `serviceIds` entry, at its catalogue price. " +
+        "Row errors (the other rows still save) include a round outside the row's service area and a `customerId` that is unknown or cancelled. New properties are geocoded in the background. `201` when any row was saved or on an idempotent replay; `400` when every row failed.",
+      requestBody: jsonBody(ref("SetupPropertyBulkInput")),
+      responses: {
+        "201": jsonResponse("Import result — some or all rows created (or an idempotent replay).", ref("BulkSetupPropertyResult")),
+        "400": jsonResponse("Every row failed validation or failed to commit.", ref("BulkSetupPropertyResult")),
+        "401": ERR[401],
+        "403": ERR[403],
       },
     },
   },
@@ -8837,7 +8957,20 @@ const paths: OpenAPIV3.PathsObject = {
         "Same shared completion service as PATCH /visits/{id}/complete (D-2): `payment` { method: CASH | CHEQUE | BACS | GOCARDLESS | STRIPE | NONE, amount?, chequeNumber?, collectVia?, updateCustomerDefault? } is validated before anything is written, then visit + Payment + events are written in one transaction. " +
         "CHEQUE stores `chequeNumber` on Payment.reference (PENDING). Optional `note` (≤2000 chars) is saved on the visit. Queues GHL `visit.completed` and (unless opted out) the visit-completed customer message. Already-COMPLETED returns `payment: null`; SKIPPED/CANCELLED → 409.",
       requestBody: jsonBody({
-        allOf: [ref("VisitCompleteInput"), { type: "object", properties: { note: { type: "string", maxLength: 2000 } } }],
+        allOf: [
+          ref("VisitCompleteInput"),
+          {
+            type: "object",
+            properties: {
+              note: { type: "string", maxLength: 2000 },
+              sendInvoice: {
+                type: "boolean",
+                default: false,
+                description: "Also queue the invoice created by this completion to the customer (email, else SMS), with a card payment link when Stripe is connected. Ignored unless the chosen method is STRIPE. Best effort: a send problem never fails the completion, and a retry never sends twice.",
+              },
+            },
+          },
+        ],
       }, false),
       responses: {
         "200": jsonResponse("Visit status + created payment.", ref("VisitCompleteResult")),
@@ -9717,6 +9850,7 @@ export const openApiDocument: OpenAPIV3.Document = {
     { name: "Settings", description: "Post-completion settings editing. ADMIN/MANAGER only. Mutations (PATCH, POST, DELETE) require setup to be complete; GETs are always open." },
     { name: "Integrations", description: "Provider connections — GoCardless (access token + manual webhook setup), Stripe Connect (OAuth) and GoHighLevel (OAuth or private API key). ADMIN/MANAGER only; everything except the OAuth callbacks requires setup to be complete." },
     { name: "Invites", description: "Tenant invite flow — send, validate, and accept invites for new technicians/managers." },
+    { name: "Account transfer", description: "An ADMIN moves their own profile to another login (new email or new owner)." },
     { name: "Customers", description: "M2 — customer list + aggregate detail (Screens 14/15), add property, invoices, GoCardless mandate setup. ADMIN/MANAGER only." },
     { name: "Properties", description: "M2 — property create/update, pause/resume, notes (Add Property, M9, M20)." },
     { name: "Visits", description: "One-off (ad-hoc) visit creation and admin-side visit completion. ADMIN/MANAGER only." },

@@ -140,3 +140,22 @@ it("sets req.tenantSchemaName correctly from a cached profile too (2nd request, 
   expect(req2.tenantSchemaName).toBe("t_abc");
   expect(findUnique).toHaveBeenCalledTimes(1);
 });
+
+it("clearProfileCache: the login is looked up again at once, and a lookup already in flight cannot re-cache it", async () => {
+  findUnique.mockResolvedValue(PROFILE);
+  const { requireTenantAccess, clearProfileCache } = await import("../requireTenantAccess.js");
+  await requireTenantAccess(makeReq("user1"), makeRes(), vi.fn());
+
+  clearProfileCache("user1");
+  let finish!: (p: unknown) => void;
+  findUnique.mockReturnValueOnce(new Promise((r) => (finish = r)));
+  const inFlight = requireTenantAccess(makeReq("user1"), makeRes(), vi.fn());
+  clearProfileCache("user1"); // the transfer commits while the old profile is being read
+  finish(PROFILE);
+  await inFlight;
+
+  findUnique.mockResolvedValue(null);
+  const res = makeRes();
+  await requireTenantAccess(makeReq("user1"), res, vi.fn());
+  expect(res.status).toHaveBeenCalledWith(403);
+});

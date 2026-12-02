@@ -9,6 +9,7 @@ import { seedTenantDefaults } from "../lib/tenant-defaults";
 import { AppError } from "../lib/app-error";
 import { h, requireString, optString, asObject } from "../lib/http";
 import { mergePreferences } from "../lib/preferences";
+import { assertSignupNotBlockedByTransfer } from "../services/owner-transfer.service";
 
 // Best-effort: a brand-new tenant should get default Services/MessageTemplates
 // rows, but a seeding hiccup must never block signup itself — the tenant can
@@ -124,6 +125,8 @@ authRouter.post(
       await seedDefaultsBestEffort(existing.tenant.schemaName);
       return res.json({ profile: existing, tenantId: existing.tenantId });
     }
+
+    await assertSignupNotBlockedByTransfer(req.user!);
 
     // optString so Google OAuth callers can omit companyName.
     // Unused until tenant schema provisioning is implemented.
