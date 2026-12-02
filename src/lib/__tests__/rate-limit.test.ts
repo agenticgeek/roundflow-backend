@@ -13,6 +13,7 @@ describe("rateLimitConfig (BE-09)", () => {
     expect(c.invite).toEqual({ windowMs: 60_000, limit: 20 });
     expect(c.webhook).toEqual({ windowMs: 60_000, limit: 300 });
     expect(c.emailAdmin).toEqual({ windowMs: 3_600_000, limit: 60 });
+    expect(c.ownerTransfer).toEqual({ windowMs: 3_600_000, limit: 5 });
   });
 
   it("reads overrides, ignores junk, and can be disabled", () => {

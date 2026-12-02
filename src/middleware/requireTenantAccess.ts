@@ -34,6 +34,15 @@ const profileCache = new LRUCache<string, ProfileWithTenant>({
   ttl: PROFILE_CACHE_TTL_MS,
 });
 
+// Bumped by clearProfileCache so a lookup already in flight cannot put the old profile back.
+let cacheGeneration = 0;
+
+/** Forgets a login's cached profile so it loses access at once (this process only; other instances wait for the TTL). */
+export function clearProfileCache(supabaseUserId: string): void {
+  cacheGeneration += 1;
+  profileCache.delete(supabaseUserId);
+}
+
 // Loads the caller's Profile (with its Tenant) and wires up req.tenantPrisma
 // to the correct per-schema PrismaClient. Must run after requireAuth.
 //
@@ -56,6 +65,7 @@ export async function requireTenantAccess(
     const supabaseUserId = req.user.supabaseUserId;
     let profile = profileCache.get(supabaseUserId);
     if (!profile) {
+      const generation = cacheGeneration;
       const found = await prisma.profile.findUnique({
         where: { supabaseUserId },
         include: { tenant: true },
@@ -65,7 +75,7 @@ export async function requireTenantAccess(
         return;
       }
       profile = found;
-      profileCache.set(supabaseUserId, profile);
+      if (generation === cacheGeneration) profileCache.set(supabaseUserId, profile);
     }
     req.profile = profile;
     req.tenantSchemaName = profile.tenant.schemaName;

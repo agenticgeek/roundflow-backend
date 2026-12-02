@@ -74,6 +74,12 @@ describe("rate limits (BE-09)", () => {
     expect((await request(app2).post("/invites/tok/accept").send({})).status).toBe(429);
   });
 
+  it.each(["preview", "accept"])("429s guessing account transfer tokens on /owner-transfer/%s", async (path) => {
+    const app = on({ RATE_LIMIT_INVITE_PER_MIN: "1" });
+    await request(app).post(`/owner-transfer/${path}`).send({});
+    expect((await request(app).post(`/owner-transfer/${path}`).send({})).status).toBe(429);
+  });
+
   it("limits each webhook source separately", async () => {
     const app = on({ RATE_LIMIT_WEBHOOK_PER_MIN: "1" });
     for (const src of ["stripe", "gocardless", "ghl"]) {

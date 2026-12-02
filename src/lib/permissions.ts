@@ -7,7 +7,8 @@ import { AppError } from "./app-error";
 //   - change payment, bank or VAT settings,
 //   - delete technicians,
 //   - view or replay the integration dead-letter queue (/integrations/outbox),
-//   - use Flo AI (/flo/*).
+//   - use Flo AI (/flo/*),
+//   - transfer an account to another login (/owner-transfer).
 // Failures are 403 with code ADMIN_ONLY. The role matrix test (src/__tests__/role-matrix.test.ts) enforces this
 // against the OpenAPI route table.
 
@@ -50,6 +51,10 @@ export const ADMIN_ONLY_ROUTES: ReadonlyArray<readonly [string, string]> = [
   ["DELETE", "/flo/conversations/:id"],
   ["GET", "/flo/gaps"],
   ["POST", "/flo/messages/:id/feedback"],
+  // Owner email transfer (2026-12): an ADMIN moves their own profile. requireAdmin() is on each route.
+  ["GET", "/owner-transfer"],
+  ["POST", "/owner-transfer"],
+  ["DELETE", "/owner-transfer"],
 ];
 
 /** PATCH /settings/business-profile fields a MANAGER may not touch (bank and VAT). */

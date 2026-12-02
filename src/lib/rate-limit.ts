@@ -19,6 +19,8 @@ export interface RateLimitConfig {
   webhook: LimitSpec;
   /** /settings/email/*: domain verification and test email call SES, so they are capped per IP. */
   emailAdmin: LimitSpec;
+  /** POST /owner-transfer, per admin profile: each call sends mail to an address the caller types. */
+  ownerTransfer: LimitSpec;
 }
 
 const MINUTE = 60_000;
@@ -37,6 +39,7 @@ export function rateLimitConfig(env: NodeJS.ProcessEnv = process.env): RateLimit
     invite: { windowMs: MINUTE, limit: positiveInt(env.RATE_LIMIT_INVITE_PER_MIN, 20) },
     webhook: { windowMs: MINUTE, limit: positiveInt(env.RATE_LIMIT_WEBHOOK_PER_MIN, 300) },
     emailAdmin: { windowMs: HOUR, limit: positiveInt(env.RATE_LIMIT_EMAIL_ADMIN_PER_HOUR, 60) },
+    ownerTransfer: { windowMs: HOUR, limit: positiveInt(env.RATE_LIMIT_OWNER_TRANSFER_PER_HOUR, 5) },
   };
 }
 
