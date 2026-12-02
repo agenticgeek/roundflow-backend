@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import jwt, { JwtHeader, JwtPayload, SigningKeyCallback } from "jsonwebtoken";
 import jwksClient from "jwks-rsa";
 import type { Profile } from "@prisma/client";
+import { lastSignInAt } from "../lib/recent-sign-in";
 
 // The authenticated user derived from a verified Supabase JWT.
 // Role is intentionally absent — Supabase's JWT role claim is always
@@ -10,6 +11,8 @@ import type { Profile } from "@prisma/client";
 export interface AuthUser {
   supabaseUserId: string;
   email: string;
+  /** Last interactive sign-in in unix seconds, from the JWT `amr` claim (lib/recent-sign-in.ts). */
+  signedInAt?: number;
 }
 
 // Augment Express's Request so req.user (set by requireAuth) and req.profile
@@ -100,6 +103,7 @@ export async function requireAuth(
     req.user = {
       supabaseUserId: sub,
       email: typeof payload.email === "string" ? payload.email : "",
+      signedInAt: lastSignInAt(payload.amr),
     };
     return next();
   } catch {

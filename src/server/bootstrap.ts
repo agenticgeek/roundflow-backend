@@ -5,6 +5,7 @@ import swaggerUi from "swagger-ui-express";
 import cron from "node-cron";
 import { authRouter } from "../routes/auth";
 import { invitesRouter } from "../routes/invites";
+import { createOwnerTransferRouter } from "../routes/owner-transfer";
 import { setupRouter } from "../routes/setup";
 import { settingsRouter } from "../routes/settings";
 import { settingsEmailRouter } from "../routes/settings-email";
@@ -183,6 +184,8 @@ export function createApp({ allowedOrigins, readiness, env = process.env, pingDb
   const inviteLimiter = limiter(limits.invite);
   app.get("/invites/:token", inviteLimiter, (_req, _res, next) => next());
   app.post("/invites/:token/accept", inviteLimiter, (_req, _res, next) => next());
+  app.post("/owner-transfer/preview", inviteLimiter, (_req, _res, next) => next());
+  app.post("/owner-transfer/accept", inviteLimiter, (_req, _res, next) => next());
 
   app.use(express.json({ limit: env.JSON_BODY_LIMIT || "100kb" }));
 
@@ -240,6 +243,7 @@ export function createApp({ allowedOrigins, readiness, env = process.env, pingDb
 
   app.use("/auth", authRouter);
   app.use("/invites", invitesRouter);
+  app.use("/owner-transfer", createOwnerTransferRouter(env));
   app.use("/setup", setupRouter);
   // Before /settings: settingsRouter would otherwise see /settings/kpi-thresholds first.
   app.use("/settings/kpi-thresholds", kpiThresholdsRouter);

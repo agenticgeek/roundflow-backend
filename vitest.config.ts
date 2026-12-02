@@ -250,6 +250,13 @@ const CLOSURE_FILES = [
 // preCleanReminders.ts) must stay at 100%.
 const STOP_FILES = ["src/services/stops.ts"];
 
+// Owner email transfer (2026-12-03): new whole files, gated at 100%.
+const OWNER_TRANSFER_FILES = [
+  "src/lib/recent-sign-in.ts",
+  "src/services/owner-transfer.service.ts",
+  "src/routes/owner-transfer.ts",
+];
+
 export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
@@ -258,7 +265,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "html", "lcov"],
-      include: [...PAYMENT_DOMAIN_FILES, ...AUDIT_REMEDIATION_FILES, ...GEOCODING_FILES, ...INVITE_FILES, ...PHASE1_AUDIT_FILES, ...WAVE1_FILES, ...WAVE2A_FILES, ...WAVE2B1_FILES, ...WAVE2B2_FILES, ...FLO_FILES, ...CLOSURE_FILES, ...STOP_FILES],
+      include: [...PAYMENT_DOMAIN_FILES, ...AUDIT_REMEDIATION_FILES, ...GEOCODING_FILES, ...INVITE_FILES, ...PHASE1_AUDIT_FILES, ...WAVE1_FILES, ...WAVE2A_FILES, ...WAVE2B1_FILES, ...WAVE2B2_FILES, ...FLO_FILES, ...CLOSURE_FILES, ...STOP_FILES, ...OWNER_TRANSFER_FILES],
       thresholds: {
         100: true,
         perFile: true,

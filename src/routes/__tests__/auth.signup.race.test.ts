@@ -9,6 +9,7 @@ const txProfileCreate = vi.fn();
 vi.mock("../../lib/prisma", () => ({
   prisma: {
     profile: { findUnique: (...a: unknown[]) => profileFindUnique(...a) },
+    ownerTransfer: { findFirst: async () => null },
     $transaction: (fn: (tx: unknown) => unknown) =>
       fn({ tenant: { create: (...a: unknown[]) => txTenantCreate(...a) }, profile: { create: (...a: unknown[]) => txProfileCreate(...a) } }),
   },

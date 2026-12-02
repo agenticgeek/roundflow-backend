@@ -56,6 +56,7 @@ export const OPTIONAL_ENV_VARS: Record<string, string> = {
   SES_SNS_TOPIC_ARN: "GHL-07: when set, /webhooks/ses only accepts SNS messages from this topic ARN (recommended in production)",
   EMAIL_DISABLED: "GHL-03: 'true' switches all native customer email off (sends are refused as CHANNEL_UNAVAILABLE); Supabase auth emails are unaffected",
   RATE_LIMIT_EMAIL_ADMIN_PER_HOUR: "Wave 2B-2: /settings/email/* (domain verification, test email) per IP per hour (default 60)",
+  RATE_LIMIT_OWNER_TRANSFER_PER_HOUR: "POST /owner-transfer (account transfer emails) per admin profile per hour (default 5)",
   ANTHROPIC_BASE_URL: "FLO-01: points the Anthropic SDK at a mock server or proxy (default: the SDK default, api.anthropic.com)",
   FLO_ENABLED: "FLO-01: kill switch for Flo AI; 'false' disables it (default true; also needs ANTHROPIC_API_KEY)",
   FLO_MODEL_THOROUGH: "FLO-01: model id for Thorough mode (default claude-opus-5-5)",

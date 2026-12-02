@@ -72,3 +72,24 @@ model TenantInvite {
   @@index([tenantId])
   @@index([token])
 }
+
+// An ADMIN moving their own Profile to another Supabase login (src/services/owner-transfer.service.ts).
+// Only a SHA-256 hash of the emailed token is stored. pendingProfileId equals profileId while the transfer is
+// pending and is null once accepted, so its unique index allows one pending transfer per profile. Cancelling
+// deletes the row and starting again overwrites it. Accepted rows are kept: they stop the old login being given
+// a new business. No FK to Profile, like TenantInvite.
+model OwnerTransfer {
+  id                 String    @id @default(cuid())
+  profileId          String
+  pendingProfileId   String?   @unique
+  fromSupabaseUserId String
+  toSupabaseUserId   String?
+  newEmail           String
+  tokenHash          String    @unique
+  expiresAt          DateTime
+  acceptedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([fromSupabaseUserId])
+  @@index([newEmail])
+}
