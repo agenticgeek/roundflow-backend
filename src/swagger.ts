@@ -6142,12 +6142,13 @@ const paths: OpenAPIV3.PathsObject = {
       tags: ["Customers"],
       summary: "List customers + summary KPIs (Screen 14)",
       description:
-        "Search + filter, paginated (`page`/`pageSize`, default 1/50, max pageSize 100). `?search=` matches name/addressLine/postcode (case-insensitive contains); `?roundId=` filters by assigned round; `?status=` ∈ ACTIVE|PAUSED|CANCELLED|HOLD (HOLD is derived from paymentHold visits). Summary KPIs are business-wide (not filtered). " +
+        "Search + filter, paginated (`page`/`pageSize`, default 1/50, max pageSize 100). `?search=` matches name/addressLine/postcode (case-insensitive contains); `?roundId=` filters by assigned round; `?status=` ∈ ACTIVE|PAUSED|CANCELLED|HOLD (HOLD is derived from paymentHold visits); `?propertyGroup=` ∈ commercial (COMMERCIAL, OFFICE) | residential (HOUSE, FLAT_APARTMENT, CONSERVATORY) | unset (no type). With `propertyGroup`, one property must match the group, `roundId` and HOLD together, and the row shows that property; customers without a property are left out. Summary KPIs are business-wide (not filtered). " +
         "Rows carry `paymentStatus` as the uppercase enum NONE|PAID|UNPAID|OVERDUE|ON_HOLD|FAILED (BREAKING — was lowercase paid/hold/pending/overdue/failed/none), plus `nextDue` and `badDebt`; `amountDue` = unpaid SENT invoices.",
       parameters: [
         { name: "search", in: "query", required: false, schema: { type: "string" } },
         { name: "roundId", in: "query", required: false, schema: { type: "string" } },
         { name: "status", in: "query", required: false, schema: { type: "string", enum: ["ACTIVE", "PAUSED", "CANCELLED", "HOLD"] } },
+        { name: "propertyGroup", in: "query", required: false, schema: { type: "string", enum: ["commercial", "residential", "unset"] } },
         { name: "page", in: "query", required: false, schema: { type: "integer", minimum: 1, default: 1 } },
         { name: "pageSize", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } , description: "Values above the maximum are clamped to it (no error)." },
       ],

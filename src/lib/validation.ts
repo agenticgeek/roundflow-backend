@@ -162,6 +162,23 @@ export function optPropertyType(v: unknown): PropertyType | null | undefined {
   throw new AppError(400, `Invalid propertyType: must be one of ${Object.values(PropertyType).join(", ")}`);
 }
 
+/** GET /customers?propertyGroup= → the property types in each group (null = no type set). */
+export const PROPERTY_GROUP_TYPES = {
+  commercial: [PropertyType.COMMERCIAL, PropertyType.OFFICE],
+  residential: [PropertyType.HOUSE, PropertyType.FLAT_APARTMENT, PropertyType.CONSERVATORY],
+  unset: [null],
+} satisfies Record<string, Array<PropertyType | null>>;
+
+export type PropertyGroup = keyof typeof PROPERTY_GROUP_TYPES;
+
+/** Optional propertyGroup query parameter: undefined = omitted, anything unknown = 400. */
+export function optPropertyGroup(v: unknown): PropertyGroup | undefined {
+  if (v === undefined) return undefined;
+  const groups = Object.keys(PROPERTY_GROUP_TYPES);
+  if (typeof v === "string" && groups.includes(v)) return v as PropertyGroup;
+  throw new AppError(400, `propertyGroup must be one of: ${groups.join(", ")}`);
+}
+
 /** Required NoteType (INTERNAL | RISK_WARNING | CUSTOMER). */
 export function requireNoteType(v: unknown): NoteType {
   if (typeof v === "string" && (Object.values(NoteType) as string[]).includes(v)) {
