@@ -2,7 +2,8 @@ import { Request, RequestHandler, Router } from "express";
 import { requireAuth } from "../middleware/requireAuth";
 import { requireTenantAccess } from "../middleware/requireTenantAccess";
 import { requireAdmin } from "../middleware/requireAdmin";
-import { asObject, h, requireString } from "../lib/http";
+import { asObject, h, optReqString, requireString } from "../lib/http";
+import { MAX_NAME_LENGTH } from "../lib/validation";
 import { createLimiter, rateLimitConfig } from "../lib/rate-limit";
 import { assertRecentSignIn } from "../lib/recent-sign-in";
 import { createReportsService } from "../services/reports.service";
@@ -42,9 +43,10 @@ export function createOwnerTransferRouter(env: NodeJS.ProcessEnv = process.env):
   // POST /owner-transfer/preview { token } -> { email, expiresAt } (public: the new owner may not have a login yet)
   router.post("/preview", h(async (req, res) => res.json(await previewTransfer(asObject(req.body).token))));
 
-  // POST /owner-transfer/accept { token } -> 204. The caller has no profile yet, so only requireAuth applies.
+  // POST /owner-transfer/accept { token, name? } -> 204; `name` replaces the previous owner's name on the profile. The caller has no profile yet, so only requireAuth applies.
   router.post("/accept", requireAuth, h(async (req, res) => {
-    await acceptTransfer(asObject(req.body).token, req.user!);
+    const body = asObject(req.body);
+    await acceptTransfer(body.token, req.user!, optReqString(body.name, "name", { maxLength: MAX_NAME_LENGTH })?.trim());
     return res.status(204).send();
   }));
 

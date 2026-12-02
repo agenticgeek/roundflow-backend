@@ -383,6 +383,41 @@ describe("accepting", () => {
     expect((await call("get", "/owner-transfer", NEW_OWNER)).status).toBe(200);
   });
 
+  it("takes the new owner's name when given, and refuses a blank or over-long one", async () => {
+    await start();
+    for (const name of ["  ", null, 5, "x".repeat(256)]) {
+      expect((await call("post", "/owner-transfer/accept", NEW_OWNER, { token: lastToken(), name })).status).toBe(400);
+    }
+    expect(db.profiles[0].supabaseUserId).toBe("sb-old");
+    expect((await call("post", "/owner-transfer/accept", NEW_OWNER, { token: lastToken(), name: " Nina New " })).status).toBe(204);
+    expect(db.profiles[0]).toMatchObject({ id: "p1", supabaseUserId: "sb-new", name: "Nina New" });
+  });
+
+  it("tells the old address once the transfer is done; a failed email does not undo it", async () => {
+    await start();
+    expect(emailsTo("old@example.com")).toHaveLength(1);
+    await accept(lastToken());
+    const done = emailsTo("old@example.com");
+    expect(done.map((e) => e.subject)).toEqual(["Your RoundFlow account is being transferred", "Your RoundFlow account has been transferred"]);
+    expect(done[1].text).toContain("new@example.com");
+    expect(done[1].text).not.toContain("token");
+
+    db.profiles[0].supabaseUserId = "sb-old";
+    clearProfileCache("sb-old");
+    await start();
+    send.mockRejectedValueOnce(new Error("ses down"));
+    expect((await accept(lastToken())).status).toBe(204);
+    expect(db.profiles[0].supabaseUserId).toBe("sb-new");
+    expect(logged).toContain("completion email failed");
+  });
+
+  it("a transfer started before the address was stored still works, without the second email", async () => {
+    await start();
+    (db.transfers[0] as { fromEmail?: string | null }).fromEmail = null;
+    expect((await accept(lastToken())).status).toBe(204);
+    expect(emailsTo("old@example.com")).toHaveLength(1);
+  });
+
   it("removes the old phone's push registrations, keeps legacy chat rows with the profile, and logs it", async () => {
     await start();
     await accept(lastToken());
