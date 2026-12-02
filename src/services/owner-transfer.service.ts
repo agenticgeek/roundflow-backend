@@ -11,7 +11,8 @@ import { isValidEmail } from "../lib/validation";
 import { getMailer } from "./email.service";
 
 // Moves an ADMIN's own Profile to another login (same person with a new email, or a handover). Only
-// Profile.supabaseUserId changes: role, tenant, settings and profile id stay. Supabase logins are never edited.
+// Profile.supabaseUserId changes, and the name when the new owner gives one: role, tenant, settings and profile id
+// stay. Supabase logins are never edited.
 //
 // The link's token is 32 random bytes; only its SHA-256 is stored, it travels in request bodies and the URL fragment
 // (so it reaches no access log), and the API never returns it. The token alone is not enough: the caller must also be
@@ -77,6 +78,7 @@ export async function startTransfer(profileId: string, login: Login, rawNewEmail
   const fields = {
     profileId,
     fromSupabaseUserId: login.supabaseUserId,
+    fromEmail: oldEmail,
     newEmail,
     tokenHash: hashTransferToken(token),
     expiresAt: new Date(now.getTime() + TRANSFER_TTL_MS),
@@ -127,7 +129,7 @@ export async function previewTransfer(token: unknown): Promise<{ email: string; 
   return { email: row.newEmail, expiresAt: row.expiresAt };
 }
 
-export async function acceptTransfer(token: unknown, login: Login): Promise<void> {
+export async function acceptTransfer(token: unknown, login: Login, name?: string): Promise<void> {
   const transfer = await findUsable(token);
   if (normaliseEmail(login.email) !== transfer.newEmail) {
     throw new AppError(403, "This transfer was sent to a different email address", "TRANSFER_EMAIL_MISMATCH");
@@ -147,7 +149,7 @@ export async function acceptTransfer(token: unknown, login: Login): Promise<void
       // Only while the profile still belongs to the login that asked, and is still an ADMIN.
       const moved = await tx.profile.updateMany({
         where: { id: transfer.profileId, supabaseUserId: transfer.fromSupabaseUserId, role: UserRole.ADMIN },
-        data: { supabaseUserId: login.supabaseUserId },
+        data: { supabaseUserId: login.supabaseUserId, ...(name ? { name } : {}) },
       });
       if (moved.count !== 1) throw invalidLink();
 
@@ -179,6 +181,16 @@ export async function acceptTransfer(token: unknown, login: Login): Promise<void
     throw err;
   }
   clearProfileCache(transfer.fromSupabaseUserId);
+
+  // Best effort: the account has already moved.
+  if (transfer.fromEmail) {
+    await sendPlatformEmail(
+      transfer.fromEmail,
+      "Your RoundFlow account has been transferred",
+      `This RoundFlow account now belongs to ${transfer.newEmail}. Your previous login no longer opens it.\n\n` +
+        "If you did not expect this, contact RoundFlow support straight away."
+    ).catch((err: Error) => console.error("[owner-transfer] completion email failed:", err.message));
+  }
 }
 
 /**

@@ -5330,8 +5330,11 @@ const paths: OpenAPIV3.PathsObject = {
       summary: "Take over the account with a transfer link",
       description:
         "Called after signing in (password or Google) with the address the link was sent to, with a login that has no Profile. " +
-        "Moves `Profile.supabaseUserId` to the caller; role, tenant, settings and profile id stay. The old login loses access at once.",
-      requestBody: jsonBody(ref("OwnerTransferTokenInput")),
+        "Moves `Profile.supabaseUserId` to the caller; role, tenant, settings and profile id stay. The old login loses access at once and its address is emailed. " +
+        "Optional `name` replaces the previous owner's name.",
+      requestBody: jsonBody({
+        allOf: [ref("OwnerTransferTokenInput"), { type: "object", properties: { name: { type: "string", minLength: 1, maxLength: 255 } } }],
+      }),
       responses: {
         "204": { description: "Transferred. The caller now has the account." },
         "400": ERR[400],

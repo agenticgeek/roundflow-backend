@@ -83,6 +83,7 @@ model OwnerTransfer {
   profileId          String
   pendingProfileId   String?   @unique
   fromSupabaseUserId String
+  fromEmail          String? // told when the transfer is accepted
   toSupabaseUserId   String?
   newEmail           String
   tokenHash          String    @unique
